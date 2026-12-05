@@ -2705,20 +2705,24 @@
         let throttle = 0;
         let brake = 0;
 
-        if (keys.has('KeyA') || keys.has('ArrowLeft')) steer += 1;
-        if (keys.has('KeyD') || keys.has('ArrowRight')) steer -= 1;
-        if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
-        if (keys.has('KeyS') || keys.has('ArrowDown')) brake = 1;
+        // In VR (immersive) mode only the wheel and pedals drive: the keyboard
+        // and desktop gamepad are ignored so the grip/trigger controls are the
+        // only input.
+        const inVr = renderer.xr.isPresenting;
+        if (!inVr) {
+          if (keys.has('KeyA') || keys.has('ArrowLeft')) steer += 1;
+          if (keys.has('KeyD') || keys.has('ArrowRight')) steer -= 1;
+          if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
+          if (keys.has('KeyS') || keys.has('ArrowDown')) brake = 1;
+        }
 
-        const vrFrame = renderer.xr.isPresenting
-          ? updateVrDriving(dt, performance.now() / 1000)
-          : null;
-        const pad = vrFrame
-          ? {
+        const vrFrame = inVr ? updateVrDriving(dt, performance.now() / 1000) : null;
+        const pad = inVr
+          ? (vrFrame && {
               steer: vrFrame.steer,
               throttle: vrFrame.throttle,
               brake: vrFrame.brake,
-            }
+            })
           : pollGamepad();
         if (pad) {
           steer = Math.abs(pad.steer) > Math.abs(steer) ? pad.steer : steer;
@@ -2729,7 +2733,7 @@
         input.steer = clamp(steer, -1, 1);
         input.throttle = clamp(throttle, 0, 1);
         input.brake = clamp(brake, 0, 1);
-        input.handbrake = keys.has('Space') || Boolean(vrFrame?.handbrake);
+        input.handbrake = (!inVr && keys.has('Space')) || Boolean(vrFrame?.handbrake);
         input.reverse = Boolean(vrFrame?.reverse);
       }
 
