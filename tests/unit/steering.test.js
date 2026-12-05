@@ -5,6 +5,7 @@ import { SteeringWheel, wrapAngle } from '../../src/drive/steering.js';
 const CENTER = { x: -0.34, y: 0.88, z: -0.66 };
 const TILT = -0.4;
 const DT = 1 / 72;
+const GRIPPED = { left: 1, right: 1 };
 
 function makeWheel(options) {
   return new SteeringWheel({ center: CENTER, tilt: TILT }, options);
@@ -22,55 +23,89 @@ function handAt(wheel, theta, radius = 0.168, depth = 0) {
   };
 }
 
+// Two hands at 9 and 3 o'clock, both gripping, turning together to `theta`.
+function bothHands(wheel, theta, radius = 0.168, depth = 0) {
+  return {
+    left: handAt(wheel, theta + Math.PI, radius, depth),
+    right: handAt(wheel, theta, radius, depth),
+  };
+}
+
 function sweep(wheel, from, to, steps, extra = {}) {
   let state;
   for (let i = 0; i <= steps; i += 1) {
     const theta = from + ((to - from) * i) / steps;
-    state = wheel.update(DT, { right: handAt(wheel, theta, extra.radius, extra.depth) }, 0);
+    state = wheel.update(DT, bothHands(wheel, theta, extra.radius, extra.depth), 0, 0, GRIPPED);
   }
   return state;
 }
 
 test('grabbing at any clock position does not jump the wheel', () => {
   const wheel = makeWheel();
-  const state = wheel.update(DT, { right: handAt(wheel, 2.1) }, 0);
+  const state = wheel.update(DT, { right: handAt(wheel, 2.1) }, 0, 0, { right: 1 });
   assert.equal(state.held.right, true);
   assert.ok(Math.abs(state.angle) < 1e-9);
 });
 
-test('rotating a hand a quarter turn turns the wheel a quarter turn', () => {
+test('a hand near the rim that is not gripped does not grab', () => {
+  const wheel = makeWheel();
+  const state = wheel.update(DT, { right: handAt(wheel, 0) }, 0, 0, { right: 0.1 });
+  assert.equal(state.held.right, false);
+});
+
+test('letting go of the grip releases the hand, even on the rim', () => {
+  const wheel = makeWheel();
+  wheel.update(DT, { right: handAt(wheel, 0) }, 0, 0, { right: 1 });
+  const state = wheel.update(DT, { right: handAt(wheel, 0) }, 0, 0, { right: 0 });
+  assert.equal(state.held.right, false);
+  assert.ok(state.events.some((event) => event.type === 'release'));
+});
+
+test('a quarter turn with both hands turns the wheel a quarter turn', () => {
   const wheel = makeWheel();
   const state = sweep(wheel, 0.3, 0.3 + Math.PI / 2, 40);
   assert.ok(Math.abs(state.angle - Math.PI / 2) < 1e-6);
 });
 
-test('stretching the hand past the rim and off the plane still measures the same angle', () => {
+test('the wheel turns only with both hands on it', () => {
+  const wheel = makeWheel();
+  let state;
+  for (let i = 1; i <= 40; i += 1) {
+    state = wheel.update(DT, { right: handAt(wheel, (i / 40) * 1.0) }, 0, 0, { right: 1 });
+  }
+  assert.equal(state.held.right, true);
+  assert.equal(state.held.left, false);
+  assert.ok(Math.abs(state.angle) < 1e-9);
+});
+
+test('stretching the hands past the rim and off the plane still measures the same angle', () => {
   const near = makeWheel();
   const stretched = makeWheel();
   const a = sweep(near, 0, 1.0, 30);
-  // First grab near the rim, then reach 25 cm beyond it and 20 cm off plane.
-  stretched.update(DT, { right: handAt(stretched, 0) }, 0);
+  // Grab both near the rim, then reach 42 cm out and 20 cm off plane while turning.
+  stretched.update(DT, bothHands(stretched, 0), 0, 0, GRIPPED);
   let b;
   for (let i = 1; i <= 30; i += 1) {
-    b = stretched.update(DT, { right: handAt(stretched, i / 30, 0.42, 0.2) }, 0);
+    b = stretched.update(DT, bothHands(stretched, i / 30, 0.42, 0.2), 0, 0, GRIPPED);
   }
   assert.equal(b.held.right, true);
+  assert.equal(b.held.left, true);
   assert.ok(Math.abs(a.angle - b.angle) < 1e-6);
 });
 
 test('releases only when the hand is far away', () => {
   const wheel = makeWheel();
-  wheel.update(DT, { right: handAt(wheel, 0) }, 0);
-  let state = wheel.update(DT, { right: handAt(wheel, 0, 0.168, 0.3) }, 0);
+  wheel.update(DT, { right: handAt(wheel, 0) }, 0, 0, { right: 1 });
+  let state = wheel.update(DT, { right: handAt(wheel, 0, 0.168, 0.3) }, 0, 0, { right: 1 });
   assert.equal(state.held.right, true);
-  state = wheel.update(DT, { right: handAt(wheel, 0, 0.168, 0.6) }, 0);
+  state = wheel.update(DT, { right: handAt(wheel, 0, 0.168, 0.6) }, 0, 0, { right: 1 });
   assert.equal(state.held.right, false);
   assert.ok(state.events.some((event) => event.type === 'release'));
 });
 
 test('a hand that is simply far away never grabs', () => {
   const wheel = makeWheel();
-  const state = wheel.update(DT, { left: handAt(wheel, 0, 0.168, 0.5) }, 0);
+  const state = wheel.update(DT, { left: handAt(wheel, 0, 0.168, 0.5) }, 0, 0, GRIPPED);
   assert.equal(state.held.left, false);
 });
 
@@ -94,9 +129,11 @@ test('two hands average, so one hand sliding does not double the turn', () => {
     const turn = (i / 30) * 0.6;
     state = wheel.update(DT, {
       left: handAt(wheel, Math.PI + turn),
-      right: handAt(wheel, turn),
-    }, 0);
+      right: handAt(wheel, turn + 0.4),
+    }, 0, 0, GRIPPED);
   }
+  // The right hand starts 0.4 rad further round than the left, but each hand
+  // moves 0.6 rad, so the averaged turn is 0.6 rad and not a double turn.
   assert.ok(Math.abs(state.angle - 0.6) < 1e-6);
 });
 
@@ -120,13 +157,13 @@ test('thumbstick fallback steers only when no hand is on the wheel', () => {
   assert.ok(Math.abs(wheel.angle - 0.5 * wheel.halfLock) < 1e-6);
 
   const held = makeWheel();
-  held.update(DT, { right: handAt(held, 0) }, 0, 1);
+  held.update(DT, { right: handAt(held, 0) }, 0, 1, { right: 1 });
   assert.ok(Math.abs(held.angle) < 1e-9);
 });
 
 test('ghost hand sits on the rim at the measured angle', () => {
   const wheel = makeWheel();
-  const state = wheel.update(DT, { right: handAt(wheel, 1.2, 0.25, 0.05) }, 0);
+  const state = wheel.update(DT, { right: handAt(wheel, 1.2, 0.25, 0.05) }, 0, 0, { right: 1 });
   assert.equal(state.held.right, true);
   const ghost = state.ghost.right;
   const measured = wheel.measure(ghost);

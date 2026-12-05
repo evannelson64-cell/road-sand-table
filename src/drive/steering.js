@@ -5,13 +5,14 @@
 //    axis, measured in the wheel plane. Reaching past the rim, pulling a hand
 //    toward your chest or drifting off the wheel plane changes nothing, so
 //    "stretched" controllers still report the intended angle.
-//  * Contact is automatic (proximity). The grips are pedals, so nothing has
-//    to be squeezed to hold the wheel. Grab is easy (grabDistance) and release
-//    is hard (releaseDistance) so an enthusiastic turn never drops the wheel.
+//  * A hand grabs the wheel only when it is near the rim AND its lower grip
+//    (squeeze) is pressed. Grab is easy (grabDistance) and release is hard
+//    (releaseDistance, or letting go of the grip) so a fast turn never drops it.
+//  * The wheel turns only while BOTH hands hold it. Its angle follows the
+//    average of the two hands' angles around the axis.
 //  * Angle is integrated from per-frame hand rotation, which handles more
 //    than 180 degrees of lock and never jumps when you grab at 10 o'clock.
-//  * With two hands, deltas are averaged; a hand near the axis (noisy angle)
-//    gets little weight.
+//  * A hand near the axis (noisy angle) gets little weight.
 //  * Hands off: the wheel self-centres, faster at speed. A thumbstick can
 //    steer as an accessibility fallback.
 
@@ -20,6 +21,8 @@ export const WHEEL_DEFAULTS = Object.freeze({
   rimRadius: 0.168,
   grabDistance: 0.12,
   releaseDistance: 0.45,
+  gripOn: 0.6, // grip value that counts as squeezed (grab)
+  gripOff: 0.35, // grip value below which the hand lets go (hysteresis)
   minRadius: 0.04,
   outputSmoothing: 26, // 1/s, removes controller jitter from the output only
   centerRate: 1.0, // rad/s at standstill
@@ -103,8 +106,9 @@ export class SteeringWheel {
    * @param hands { left?: {x,y,z}, right?: {x,y,z} } in the same space as `center`
    * @param speed metres per second (for self-centring)
    * @param stick -1..1 fallback thumbstick (positive = left), used hands-off
+   * @param grips { left?: 0..1, right?: 0..1 } lower grip (squeeze) values
    */
-  update(dt, hands, speed = 0, stick = 0) {
+  update(dt, hands, speed = 0, stick = 0, grips = {}) {
     const opts = this.options;
     const events = [];
     let sumDelta = 0;
@@ -113,6 +117,7 @@ export class SteeringWheel {
     for (const side of ['left', 'right']) {
       const hand = this.hands[side];
       const point = hands?.[side];
+      const grip = grips?.[side] ?? 0;
       if (!point) {
         hand.held = false;
         hand.ghost = null;
@@ -124,11 +129,12 @@ export class SteeringWheel {
       hand.rho = m.rho;
       hand.rimDistance = m.rimDistance;
 
-      if (!hand.held && m.rimDistance <= opts.grabDistance && m.rho >= opts.minRadius) {
+      const gripping = hand.held ? grip >= opts.gripOff : grip >= opts.gripOn;
+      if (!hand.held && gripping && m.rimDistance <= opts.grabDistance && m.rho >= opts.minRadius) {
         hand.held = true;
         hand.lastTheta = m.theta;
         events.push({ type: 'grab', side });
-      } else if (hand.held && m.rimDistance >= opts.releaseDistance) {
+      } else if (hand.held && (!gripping || m.rimDistance >= opts.releaseDistance)) {
         hand.held = false;
         events.push({ type: 'release', side });
       }
@@ -148,12 +154,15 @@ export class SteeringWheel {
     }
 
     const anyHeld = this.hands.left.held || this.hands.right.held;
+    const bothHeld = this.hands.left.held && this.hands.right.held;
     const half = this.halfLock;
 
-    if (anyHeld) {
+    if (bothHeld) {
       if (sumWeight > 0) {
         this.angle = clamp(this.angle + sumDelta / sumWeight, -half, half);
       }
+    } else if (anyHeld) {
+      // One hand on the wheel is not enough to steer: hold the angle.
     } else if (Math.abs(stick) > 0.001) {
       const target = clamp(stick, -1, 1) * half;
       const step = opts.stickRate * dt;

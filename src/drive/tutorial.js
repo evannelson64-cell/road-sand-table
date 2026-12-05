@@ -5,7 +5,7 @@ export const TUTORIAL_STEPS = Object.freeze([
   {
     id: 'grab',
     title: 'Hands on the wheel',
-    text: 'Hold both controllers near the wheel rim. No button needed: the wheel grabs automatically.',
+    text: 'Put both hands on the rim and squeeze both lower grip buttons. The wheel turns with your hands.',
   },
   {
     id: 'steer',
@@ -15,17 +15,17 @@ export const TUTORIAL_STEPS = Object.freeze([
   {
     id: 'gas',
     title: 'Gas',
-    text: 'Squeeze the RIGHT grip gently to pull away. Squeeze harder to go faster.',
+    text: 'Press the RIGHT trigger gently to pull away. Press harder to go faster.',
   },
   {
     id: 'brake',
     title: 'Brake',
-    text: 'Squeeze the LEFT grip to slow down and stop. A harder squeeze brakes harder.',
+    text: 'Press the LEFT trigger to slow down and stop. A harder press brakes harder.',
   },
   {
     id: 'done',
     title: 'You are driving',
-    text: 'Right trigger / left trigger: signals. A: drive or reverse. X: show or hide help.',
+    text: 'Click a thumbstick for its signal. A: drive or reverse. X: show or hide help.',
   },
 ]);
 

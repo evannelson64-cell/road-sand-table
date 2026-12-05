@@ -84,29 +84,29 @@ test('held buttons only trigger once per press', () => {
 
 test('signals are exclusive and toggle off', () => {
   const controls = makeControls();
-  let out = step(controls, { trigger: 1 });
+  let out = step(controls, { thumbstick: true });
   assert.deepEqual(out.signal, { left: true, right: false });
-  step(controls, { trigger: 0 });
-  out = step(controls, { trigger: 0 }, { trigger: 1 });
+  step(controls, { thumbstick: false });
+  out = step(controls, { thumbstick: false }, { thumbstick: true });
   assert.deepEqual(out.signal, { left: false, right: true });
-  step(controls, {}, { trigger: 0 });
-  out = step(controls, {}, { trigger: 1 });
+  step(controls, {}, { thumbstick: false });
+  out = step(controls, {}, { thumbstick: true });
   assert.deepEqual(out.signal, { left: false, right: false });
 });
 
 test('signal self-cancels after the wheel turns through and returns', () => {
   const controls = makeControls();
-  step(controls, { trigger: 1 });
+  step(controls, { thumbstick: true });
   controls.autoCancelSignal(0.8);
   assert.equal(controls.signal.left, true);
   controls.autoCancelSignal(0.05);
   assert.equal(controls.signal.left, false);
 });
 
-test('left grip brakes, right grip accelerates, handbrake follows B', () => {
+test('left trigger brakes, right trigger accelerates, handbrake follows B', () => {
   const controls = makeControls();
   let out;
-  for (let i = 0; i < 150; i += 1) out = step(controls, { squeeze: 1 }, { squeeze: 0, secondary: true });
+  for (let i = 0; i < 150; i += 1) out = step(controls, { trigger: 1 }, { trigger: 0, secondary: true });
   assert.ok(out.brake > 0.9);
   assert.equal(out.throttle, 0);
   assert.equal(out.handbrake, true);

@@ -383,7 +383,8 @@
 
     <p class="help">
       W / ↑ throttle · S / ↓ brake and reverse · A D / ← → steer · Space handbrake ·
-      R reset · gamepad supported. In VR: hands on the wheel, grips are gas and brake
+      R reset · gamepad supported. In VR: squeeze both grips on the wheel,
+      triggers are gas (right) and brake (left)
     </p>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -411,6 +412,7 @@
         createGhostHand,
         createSignalLights,
         pulse,
+        setGhostGrip,
       } from './src/drive/vrOverlay.js';
 
       // ======================================================================
@@ -2539,6 +2541,8 @@
         rumbleAt: 0,
       };
       const scratchVector = new THREE.Vector3();
+      const gripQuat = new THREE.Quaternion();
+      const cockpitQuat = new THREE.Quaternion();
 
       function setupVrDriving() {
         vr.coach = createCoachCard();
@@ -2641,19 +2645,27 @@
           if (event.type === 'recenter') recenterSeat();
         }
 
-        // Ghost hands sit on the rim wherever the car thinks each hand is;
-        // the real controller model hides while it is "holding" the wheel.
+        // Virtual hands replace the controller models. Each one follows its
+        // controller, curls with the lower grip, and sits on the rim while
+        // that hand is holding the wheel.
         for (const grip of vr.grips) {
           const side = grip.userData.handedness;
-          const ghost = side ? frameState.ghost[side] : null;
-          if (grip.userData.model) grip.userData.model.visible = !ghost;
-          if (side) {
-            const handGhost = vr.ghosts[side];
-            handGhost.visible = Boolean(ghost);
-            if (ghost) {
-              handGhost.position.set(ghost.x, ghost.y, ghost.z);
-              handGhost.rotation.set(WHEEL_TILT, 0, driveControls.wheel.hands[side].lastTheta);
-            }
+          if (!side) continue;
+          const handGhost = vr.ghosts[side];
+          const ghost = frameState.ghost[side];
+          if (grip.userData.model) grip.userData.model.visible = false;
+          handGhost.visible = vr.seated;
+          setGhostGrip(handGhost, frameState.grips[side] ?? 0);
+          if (ghost) {
+            handGhost.position.set(ghost.x, ghost.y, ghost.z);
+            handGhost.rotation.set(WHEEL_TILT, 0, driveControls.wheel.hands[side].lastTheta);
+          } else {
+            grip.getWorldPosition(scratchVector);
+            cockpit.worldToLocal(scratchVector);
+            handGhost.position.copy(scratchVector);
+            grip.getWorldQuaternion(gripQuat);
+            cockpit.getWorldQuaternion(cockpitQuat);
+            handGhost.quaternion.copy(cockpitQuat).invert().multiply(gripQuat);
           }
         }
 

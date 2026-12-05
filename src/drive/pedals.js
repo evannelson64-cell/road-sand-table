@@ -1,8 +1,9 @@
-// Analog pedals from the controller grips (squeeze). Pure maths.
+// Analog pedals from the controller triggers (right = gas, left = brake).
+// Pure maths.
 //
-// A light squeeze gives gentle gas, a hard squeeze gives full gas. Brake
-// bites faster than gas rises, and braking cuts the throttle outright so
-// squeezing both grips can never fight itself.
+// A light press gives gentle gas, a hard press gives full gas. Brake bites
+// faster than gas rises, and braking cuts the throttle outright so pressing
+// both triggers can never fight itself.
 
 export const PEDAL_DEFAULTS = Object.freeze({
   deadzone: 0.05,

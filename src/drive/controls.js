@@ -16,15 +16,16 @@ export const XR_BUTTON = Object.freeze({
 /** What every control does, shown on the in-headset controller overlays. */
 export const CONTROL_LABELS = Object.freeze({
   right: [
-    { control: 'squeeze', name: 'SQUEEZE', action: 'Gas (harder = faster)' },
-    { control: 'trigger', name: 'TRIGGER', action: 'Right signal' },
+    { control: 'squeeze', name: 'GRIP', action: 'Hold the wheel (grip both)' },
+    { control: 'trigger', name: 'TRIGGER', action: 'Gas (harder = faster)' },
     { control: 'primary', name: 'A', action: 'Drive / Reverse' },
     { control: 'secondary', name: 'B', action: 'Handbrake (hold)' },
-    { control: 'thumbstick', name: 'STICK', action: 'Steer, hands off wheel' },
+    { control: 'thumbstick', name: 'STICK', action: 'Right signal (click); steer hands-off' },
   ],
   left: [
-    { control: 'squeeze', name: 'SQUEEZE', action: 'Brake (harder = stronger)' },
-    { control: 'trigger', name: 'TRIGGER', action: 'Left signal' },
+    { control: 'squeeze', name: 'GRIP', action: 'Hold the wheel (grip both)' },
+    { control: 'trigger', name: 'TRIGGER', action: 'Brake (harder = stronger)' },
+    { control: 'thumbstick', name: 'STICK', action: 'Left signal (click)' },
     { control: 'primary', name: 'X', action: 'Show / hide help' },
     { control: 'secondary', name: 'Y', action: 'Re-seat and recenter' },
   ],
@@ -72,7 +73,6 @@ export function readControllers(inputSources) {
   return result;
 }
 
-const TRIGGER_THRESHOLD = 0.6;
 const GEAR_CHANGE_MAX_SPEED = 1.2;
 const SIGNAL_CANCEL_TURN = 0.5; // rad of wheel before the signal can self-cancel
 const SIGNAL_CANCEL_STRAIGHT = 0.12;
@@ -106,13 +106,16 @@ export class DriveControls {
     const events = [];
     let recenter = false;
 
+    // Pedals are the triggers: right = gas, left = brake.
     const gasHand = this.swapPedals ? left : right;
     const brakeHand = this.swapPedals ? right : left;
-    const pedals = this.pedals.update(dt, { gas: gasHand.squeeze, brake: brakeHand.squeeze });
+    const pedals = this.pedals.update(dt, { gas: gasHand.trigger, brake: brakeHand.trigger });
 
     const rawStick = Math.abs(right.stickX) > STICK_DEADZONE ? -right.stickX : 0;
     const stick = Math.sign(rawStick) * Math.pow(Math.abs(rawStick), 1.5);
-    const wheel = this.wheel.update(dt, hands, speed, stick);
+    // The wheel is gripped with the lower squeeze buttons, one per hand.
+    const grips = { left: left.squeeze, right: right.squeeze };
+    const wheel = this.wheel.update(dt, hands, speed, stick, grips);
     events.push(...wheel.events);
 
     if (this.rising('gear', right.primary)) {
@@ -132,10 +135,11 @@ export class DriveControls {
       events.push({ type: 'recenter' });
     }
 
-    if (this.rising('signalLeft', left.trigger > TRIGGER_THRESHOLD)) {
+    // Signals are thumbstick clicks, since the triggers are the pedals.
+    if (this.rising('signalLeft', left.thumbstick)) {
       this.setSignal('left', !this.signal.left);
     }
-    if (this.rising('signalRight', right.trigger > TRIGGER_THRESHOLD)) {
+    if (this.rising('signalRight', right.thumbstick)) {
       this.setSignal('right', !this.signal.right);
     }
     this.autoCancelSignal(wheel.angle);
@@ -150,6 +154,7 @@ export class DriveControls {
       signal: { ...this.signal },
       held: wheel.held,
       ghost: wheel.ghost,
+      grips,
       helpVisible: this.helpVisible,
       recenter,
       events,

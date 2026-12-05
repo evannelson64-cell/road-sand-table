@@ -163,16 +163,37 @@ export function createCoachCard() {
   return { mesh, draw };
 }
 
-/** A simple glove shown on the rim where the car believes your hand is. */
+/**
+ * A simple virtual hand: a palm plus four fingers that curl as the lower
+ * grip is squeezed (see setGhostGrip). Shown at the controller, and on the
+ * rim while the hand is holding the wheel.
+ */
 export function createGhostHand() {
   const group = new THREE.Group();
   const material = new THREE.MeshLambertMaterial({ color: '#d7dde0' });
   const palm = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.03, 0.09), material);
-  const knuckles = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), material);
-  knuckles.position.set(0, 0.0, -0.05);
-  group.add(palm, knuckles);
+  group.add(palm);
+  group.userData.fingers = [];
+  for (let i = 0; i < 4; i += 1) {
+    // Each finger pivots at the knuckle line so it can curl toward the palm.
+    const pivot = new THREE.Group();
+    pivot.position.set(-0.024 + i * 0.016, -0.005, -0.045);
+    const finger = new THREE.Mesh(new THREE.BoxGeometry(0.013, 0.02, 0.05), material);
+    finger.position.set(0, 0, -0.025);
+    pivot.add(finger);
+    group.add(pivot);
+    group.userData.fingers.push(pivot);
+  }
   group.visible = false;
   return group;
+}
+
+/** Curl the fingers of a ghost hand. amount: 0 = open, 1 = fully closed. */
+export function setGhostGrip(hand, amount) {
+  const curl = Math.max(0, Math.min(1, amount)) * 1.3;
+  for (const pivot of hand.userData.fingers ?? []) {
+    pivot.rotation.x = curl;
+  }
 }
 
 /** Two arrow lights on the dash that blink with the turn signals. */

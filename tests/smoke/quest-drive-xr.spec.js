@@ -39,7 +39,7 @@ async function placeHands(xr, head, theta, radius, depth) {
   await frames(xr, 2);
 }
 
-test('hands on the wheel steer, grips are gas and brake', async ({ page, xr }) => {
+test('squeeze both grips to steer, triggers are gas and brake', async ({ page, xr }) => {
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error)));
 
@@ -62,6 +62,14 @@ test('hands on the wheel steer, grips are gas and brake', async ({ page, xr }) =
   // Hands far from the wheel hold nothing.
   expect(current.held).toEqual({ left: false, right: false });
 
+  // Squeezing the lower grips alone (hands still off the rim) does not grab.
+  await xr.hold('left', 'squeeze', { value: 1 });
+  await xr.hold('right', 'squeeze', { value: 1 });
+  await frames(xr, 4);
+  current = await drive(page);
+  expect(current.held).toEqual({ left: false, right: false });
+
+  // Hands on the rim with both grips squeezed: both hands grab.
   await placeHands(xr, head, 0, 0.168, 0);
   current = await drive(page);
   expect(current.held).toEqual({ left: true, right: true });
@@ -85,15 +93,15 @@ test('hands on the wheel steer, grips are gas and brake', async ({ page, xr }) =
   expect(current.wheelAngle).toBeGreaterThan(1.1);
   expect(current.wheelAngle).toBeLessThan(1.3);
 
-  // Right grip is gas.
-  await xr.hold('right', 'squeeze', { value: 1 });
+  // Right trigger is gas (the grips stay squeezed on the wheel).
+  await xr.hold('right', 'trigger', { value: 1 });
   await frames(xr, 40);
   current = await drive(page);
   expect(current.throttle).toBeGreaterThan(0.8);
   expect(current.speed).toBeGreaterThan(1);
 
-  // Left grip is brake, and cuts the gas even though the right grip is still squeezed.
-  await xr.hold('left', 'squeeze', { value: 1 });
+  // Left trigger is brake, and cuts the gas even though the right trigger is still pressed.
+  await xr.hold('left', 'trigger', { value: 1 });
   await frames(xr, 12);
   current = await drive(page);
   console.log('brake start', JSON.stringify({ speed: current.speed, brake: current.brake, throttle: current.throttle }));
