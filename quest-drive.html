@@ -382,8 +382,9 @@
     </div>
 
     <p class="help">
-      W / ↑ throttle · S / ↓ brake and reverse · A D / ← → steer · Space handbrake ·
-      R reset · gamepad and XR thumbsticks supported
+      Desktop: W / ↑ throttle · S / ↓ brake and reverse · A D / ← → steer · Space handbrake ·
+      R reset · gamepad supported. VR: squeeze BOTH lower grip buttons with your
+      hands on the wheel to steer (the wheel glows green); right trigger gas, left trigger brake
     </p>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -402,6 +403,17 @@
     <script type="module">
       import * as THREE from 'three';
       import { VRButton } from 'three/addons/webxr/VRButton.js';
+      import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+      import { DriveControls, readControllers } from './src/drive/controls.js';
+      import { Tutorial } from './src/drive/tutorial.js';
+      import {
+        createCoachCard,
+        createControllerCard,
+        createGhostHand,
+        createSignalLights,
+        pulse,
+        setGhostGrip,
+      } from './src/drive/vrOverlay.js';
 
       // ======================================================================
       // Configuration
@@ -2309,10 +2321,26 @@
           spoke.rotation.z = angle;
           wheel.add(spoke);
         }
+        // Features that make the rotation readable: a red 12 o'clock marker,
+        // gold grip marks at 3 and 9 o'clock, and a gold hub badge.
+        const markMat = new THREE.MeshLambertMaterial({ color: '#e0463c' });
+        const gripMat = new THREE.MeshLambertMaterial({ color: '#d9a92b' });
+        const topMark = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.02), markMat);
+        topMark.position.set(0, 0.168, 0);
+        wheel.add(topMark);
+        for (const side of [-1, 1]) {
+          const gripMark = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.02), gripMat);
+          gripMark.position.set(side * 0.168, 0, 0);
+          wheel.add(gripMark);
+        }
+        const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.054, 10), gripMat);
+        badge.rotation.x = Math.PI / 2;
+        wheel.add(badge);
         wheel.position.set(-0.34, 0.88, -0.66);
         wheel.rotation.x = -0.4;
         cockpit.add(wheel);
         cockpitParts.wheel = wheel;
+        cockpitParts.wheelMat = wheelMat;
 
         // Rear-view mirror.
         const mirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.096, 0.03), shell);
@@ -2461,7 +2489,7 @@
       let worldReady = false;
 
       const keys = new Set();
-      const input = { steer: 0, throttle: 0, brake: 0, handbrake: false };
+      const input = { steer: 0, throttle: 0, brake: 0, handbrake: false, reverse: false };
 
       window.addEventListener('keydown', (event) => {
         if (event.target instanceof Element && event.target.closest('input, textarea, select')) return;
@@ -2505,32 +2533,206 @@
         return best;
       }
 
-      function pollXrInput() {
-        const session = renderer.xr.getSession?.();
-        if (!session) return null;
-        for (const source of session.inputSources) {
-          const pad = source.gamepad;
-          if (!pad) continue;
-          const axis = pad.axes?.[2] ?? 0;
-          const trigger = pad.buttons?.[0]?.value ?? 0;
-          const grip = pad.buttons?.[1]?.value ?? 0;
-          if (Math.abs(axis) < 0.12 && trigger < 0.05 && grip < 0.05) continue;
-          return { steer: -axis, throttle: trigger, brake: grip };
+      // ======================================================================
+      // VR driving controls: hands on the wheel, grip pedals, overlays
+      // ======================================================================
+
+      const WHEEL_CENTER = { x: -0.34, y: 0.88, z: -0.66 };
+      const WHEEL_TILT = -0.4;
+      const driveControls = new DriveControls({
+        geometry: { center: WHEEL_CENTER, tilt: WHEEL_TILT },
+        tuning: { rimRadius: 0.168 },
+      });
+      const tutorial = new Tutorial();
+      const vr = {
+        grips: [],
+        ghosts: { left: createGhostHand(), right: createGhostHand() },
+        cards: {},
+        coach: null,
+        signals: null,
+        frame: null,
+        seated: false,
+        presentingFrames: 0,
+        panelClickAt: -1e9,
+        rumbleAt: 0,
+      };
+      const scratchVector = new THREE.Vector3();
+
+      function setupVrDriving() {
+        vr.coach = createCoachCard();
+        vr.coach.mesh.position.set(-0.34, 0.99, -0.93);
+        vr.coach.mesh.rotation.x = -0.5;
+        cockpit.add(vr.coach.mesh);
+
+        vr.signals = createSignalLights(new THREE.Vector3(-0.34, 1.045, -0.7));
+        cockpit.add(vr.signals.group);
+        cockpit.add(vr.ghosts.left, vr.ghosts.right);
+
+        const modelFactory = new XRControllerModelFactory();
+        for (let index = 0; index < 2; index += 1) {
+          const grip = renderer.xr.getControllerGrip(index);
+          const model = modelFactory.createControllerModel(grip);
+          grip.add(model);
+          grip.userData.model = model;
+          grip.addEventListener('connected', (event) => {
+            grip.userData.source = event.data;
+            grip.userData.handedness = event.data.handedness;
+            const side = event.data.handedness;
+            if (side !== 'left' && side !== 'right' || vr.cards[side]) return;
+            const card = createControllerCard(side);
+            grip.add(card.mesh);
+            vr.cards[side] = card;
+          });
+          grip.addEventListener('disconnected', () => {
+            grip.userData.source = null;
+            grip.userData.handedness = null;
+          });
+          scene.add(grip);
+          vr.grips.push(grip);
         }
-        return null;
       }
 
-      function gatherInput() {
+      function sourceFor(side) {
+        return vr.grips.find((grip) => grip.userData.handedness === side)?.userData.source ?? null;
+      }
+
+      function handPositions() {
+        const hands = {};
+        for (const grip of vr.grips) {
+          const side = grip.userData.handedness;
+          if (!side || !grip.visible) continue;
+          grip.getWorldPosition(scratchVector);
+          cockpit.worldToLocal(scratchVector);
+          hands[side] = { x: scratchVector.x, y: scratchVector.y, z: scratchVector.z };
+        }
+        return hands;
+      }
+
+      // Anchor the cabin to where the player really sits: the head ends up at
+      // the driver's eye point facing the road, and from then on leaning and
+      // looking move the head inside a fixed cabin (real parallax).
+      function recenterSeat() {
+        const space = renderer.xr.getReferenceSpace?.();
+        if (!space?.getOffsetReferenceSpace || typeof XRRigidTransform === 'undefined') return false;
+        const xrCamera = renderer.xr.getCamera();
+        const head = xrCamera.getWorldPosition(new THREE.Vector3());
+        const forward = xrCamera.getWorldDirection(new THREE.Vector3());
+        const yaw = Math.atan2(-forward.x, -forward.z);
+        const eye = EYE.clone().applyAxisAngle(UP, yaw);
+        const half = yaw / 2;
+        const transform = new XRRigidTransform(
+          { x: head.x - eye.x, y: head.y - EYE.y, z: head.z - eye.z },
+          { x: 0, y: Math.sin(half), z: 0, w: Math.cos(half) },
+        );
+        renderer.xr.setReferenceSpace(space.getOffsetReferenceSpace(transform));
+        vr.seated = true;
+        return true;
+      }
+
+      function updateVrDriving(dt, time) {
+        const session = renderer.xr.getSession?.();
+        if (!session) return null;
+
+        vr.presentingFrames += 1;
+        if (!vr.seated && vr.presentingFrames > 24) {
+          if (!recenterSeat()) vr.seated = true;
+        }
+
+        const controllers = readControllers(session.inputSources);
+        if (performance.now() - vr.panelClickAt < 400) {
+          controllers.left = { ...controllers.left, trigger: 0 };
+          controllers.right = { ...controllers.right, trigger: 0 };
+        }
+
+        const frameState = driveControls.update(dt, {
+          controllers,
+          hands: vr.seated ? handPositions() : {},
+          speed: car.speed,
+        });
+        vr.frame = frameState;
+
+        for (const event of frameState.events) {
+          const source = sourceFor(event.side);
+          if (event.type === 'grab') pulse(source, 0.35, 45);
+          if (event.type === 'gear') ui.toastFor(2, event.reverse ? 'Reverse' : 'Drive');
+          if (event.type === 'gear-blocked') ui.toastFor(2, 'Stop the car before changing gear.');
+          if (event.type === 'recenter') recenterSeat();
+        }
+
+        // Virtual hands replace the controller models. Each one follows its
+        // controller, curls with the lower grip, and sits on the rim while
+        // that hand is holding the wheel.
+        for (const grip of vr.grips) {
+          const side = grip.userData.handedness;
+          if (!side) continue;
+          const handGhost = vr.ghosts[side];
+          const ghost = frameState.ghost[side];
+          // Controllers stay visible so you can see them.
+          if (grip.userData.model) grip.userData.model.visible = true;
+          // The virtual hand appears on the rim only while this hand holds the wheel.
+          handGhost.visible = vr.seated && Boolean(ghost);
+          setGhostGrip(handGhost, frameState.grips[side] ?? 0);
+          if (ghost) {
+            handGhost.position.set(ghost.x, ghost.y, ghost.z);
+            handGhost.rotation.set(WHEEL_TILT, 0, driveControls.wheel.hands[side].lastTheta);
+          }
+        }
+
+        // Road rumble and a bump when the car is on loose ground.
+        if (car.speed > 3 && time - vr.rumbleAt > 0.12 && car.offRoad) {
+          vr.rumbleAt = time;
+          const level = Math.min(0.35, car.speed * 0.012);
+          pulse(sourceFor('left'), level, 60);
+          pulse(sourceFor('right'), level, 60);
+        }
+
+        const step = tutorial.update(dt, {
+          held: frameState.held,
+          wheelAngle: frameState.wheelAngle,
+          speed: car.speed,
+        });
+        const showHelp = frameState.helpVisible;
+        vr.coach.mesh.visible = showHelp && tutorial.visible;
+        if (vr.coach.mesh.visible) vr.coach.draw(step, tutorial.progress);
+        vr.signals.update(frameState.signal, time);
+
+        const camPosition = renderer.xr.getCamera().getWorldPosition(scratchVector);
+        for (const side of ['left', 'right']) {
+          const card = vr.cards[side];
+          if (!card) continue;
+          card.mesh.visible = showHelp;
+          if (showHelp) {
+            card.draw(controllers[side], frameState.reverse);
+            card.mesh.lookAt(camPosition);
+          }
+        }
+        return frameState;
+      }
+
+      function gatherInput(dt = 1 / 60) {
         let steer = 0;
         let throttle = 0;
         let brake = 0;
 
-        if (keys.has('KeyA') || keys.has('ArrowLeft')) steer += 1;
-        if (keys.has('KeyD') || keys.has('ArrowRight')) steer -= 1;
-        if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
-        if (keys.has('KeyS') || keys.has('ArrowDown')) brake = 1;
+        // In VR (immersive) mode only the wheel and pedals drive: the keyboard
+        // and desktop gamepad are ignored so the grip/trigger controls are the
+        // only input.
+        const inVr = renderer.xr.isPresenting;
+        if (!inVr) {
+          if (keys.has('KeyA') || keys.has('ArrowLeft')) steer += 1;
+          if (keys.has('KeyD') || keys.has('ArrowRight')) steer -= 1;
+          if (keys.has('KeyW') || keys.has('ArrowUp')) throttle = 1;
+          if (keys.has('KeyS') || keys.has('ArrowDown')) brake = 1;
+        }
 
-        const pad = pollGamepad() ?? pollXrInput();
+        const vrFrame = inVr ? updateVrDriving(dt, performance.now() / 1000) : null;
+        const pad = inVr
+          ? (vrFrame && {
+              steer: vrFrame.steer,
+              throttle: vrFrame.throttle,
+              brake: vrFrame.brake,
+            })
+          : pollGamepad();
         if (pad) {
           steer = Math.abs(pad.steer) > Math.abs(steer) ? pad.steer : steer;
           throttle = Math.max(throttle, pad.throttle);
@@ -2540,7 +2742,8 @@
         input.steer = clamp(steer, -1, 1);
         input.throttle = clamp(throttle, 0, 1);
         input.brake = clamp(brake, 0, 1);
-        input.handbrake = keys.has('Space');
+        input.handbrake = (!inVr && keys.has('Space')) || Boolean(vrFrame?.handbrake);
+        input.reverse = Boolean(vrFrame?.reverse);
       }
 
       function updateCar(dt) {
@@ -2551,7 +2754,15 @@
 
         let acceleration = 0;
 
-        if (input.throttle > 0) {
+        if (input.reverse) {
+          if (input.throttle > 0) {
+            acceleration -= (car.speed > 0.4 ? CAR.brake : CAR.reverse) * input.throttle;
+          }
+          if (input.brake > 0) {
+            if (car.speed < -0.1) acceleration += CAR.brake * input.brake;
+            else if (car.speed > 0.1) acceleration -= CAR.brake * input.brake;
+          }
+        } else if (input.throttle > 0) {
           if (car.speed < -0.4) {
             acceleration += CAR.brake * input.throttle;
           } else {
@@ -2560,11 +2771,12 @@
           }
         }
 
-        if (input.brake > 0) {
-          if (car.speed > 0.4) {
+        if (!input.reverse && input.brake > 0) {
+          // Brake against the direction of travel; never push the car the other way.
+          if (car.speed > 0.05) {
             acceleration -= CAR.brake * input.brake;
-          } else {
-            acceleration -= CAR.reverse * input.brake;
+          } else if (car.speed < -0.05) {
+            acceleration += CAR.brake * input.brake;
           }
         }
 
@@ -2578,6 +2790,7 @@
         // Loose ground slows the car instead of stopping it dead.
         const road = segmentIndex?.nearest(car.x, car.z);
         const offRoad = road ? Math.max(0, road.distance - road.halfWidth - 1.2) : 0;
+        car.offRoad = offRoad > 0;
         if (offRoad > 0) {
           acceleration -= Math.sign(car.speed) * Math.min(6.5, offRoad * 0.9);
         }
@@ -2604,7 +2817,12 @@
           if (correction) {
             car.x += correction.x;
             car.z += correction.z;
+            const impact = Math.abs(car.speed);
             car.speed *= 0.4;
+            if (impact > 2 && renderer.xr.isPresenting) {
+              pulse(sourceFor('left'), 0.9, 140);
+              pulse(sourceFor('right'), 0.9, 140);
+            }
           }
         }
 
@@ -2619,7 +2837,9 @@
 
         cockpit.rotation.z = -car.steer * 0.016;
 
-        if (renderer.xr.isPresenting) {
+        if (renderer.xr.isPresenting && vr.seated && renderer.xr.getReferenceSpace?.()?.getOffsetReferenceSpace) {
+          cockpit.position.set(0, 0, 0);
+        } else if (renderer.xr.isPresenting) {
           const xrCamera = renderer.xr.getCamera();
           cockpit.position.set(
             xrCamera.position.x - EYE.x,
@@ -2631,7 +2851,14 @@
         }
 
         if (cockpitParts.wheel) {
-          cockpitParts.wheel.rotation.z = car.steer * 2.9;
+          cockpitParts.wheel.rotation.z = renderer.xr.isPresenting && vr.frame
+            ? vr.frame.wheelAngle
+            : car.steer * 2.9;
+        }
+        // Green glow on the wheel while both lower grips hold it (steering on).
+        if (cockpitParts.wheelMat) {
+          const steeringOn = Boolean(renderer.xr.isPresenting && vr.frame?.held?.left && vr.frame?.held?.right);
+          cockpitParts.wheelMat.emissive.setHex(steeringOn ? 0x1f9d55 : 0x000000);
         }
       }
 
@@ -3101,6 +3328,7 @@
         raycaster.set(origin, direction);
         const hits = raycaster.intersectObject(panelMesh, false);
         if (hits.length === 0) return;
+        vr.panelClickAt = performance.now();
         const uv = hits[0].uv;
         if (!uv) return;
         setQuality(uv.x < 0.5 ? 'performance' : 'high');
@@ -3137,11 +3365,17 @@
             xrButton.textContent = 'Exit VR';
           });
           renderer.xr.addEventListener('sessionend', () => {
+            vr.seated = false;
+            vr.presentingFrames = 0;
+            vr.frame = null;
+            driveControls.wheel.reset();
             xrButton.textContent = 'Enter VR';
           });
         } catch (error) {
           console.warn('WebXR unavailable', error);
         }
+
+        setupVrDriving();
 
         for (let index = 0; index < 2; index += 1) {
           const controller = renderer.xr.getController(index);
@@ -3194,7 +3428,7 @@
         lastFrameTime = time;
 
         if (worldReady) {
-          gatherInput();
+          gatherInput(delta);
           updateCar(delta);
           const distance = Math.hypot(car.x, car.z);
           if (!edgeWarned && distance > OSM_RADIUS * 0.84) {
@@ -3268,6 +3502,18 @@
           foveation: renderer.xr.getFoveation?.() ?? null,
           session: Boolean(renderer.xr.getSession()),
           cockpitPosition: cockpit.position.toArray(),
+          drive: vr.frame
+            ? {
+                wheelAngle: vr.frame.wheelAngle,
+                steer: vr.frame.steer,
+                throttle: vr.frame.throttle,
+                brake: vr.frame.brake,
+                held: vr.frame.held,
+                reverse: vr.frame.reverse,
+                seated: vr.seated,
+                speed: car.speed,
+              }
+            : null,
           panelWorld: panelMesh ? panelMesh.getWorldPosition(new THREE.Vector3()).toArray() : null,
           headWorld: renderer.xr.isPresenting
             ? renderer.xr.getCamera().position.toArray()

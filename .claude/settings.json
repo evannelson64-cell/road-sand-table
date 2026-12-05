@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./data/osm/*.raw.json)",
+      "Read(./vendor/**)",
+      "Read(./node_modules/**)",
+      "Read(./docs/*.png)",
+      "Read(./docs/*.gif)"
+    ]
+  }
+}
