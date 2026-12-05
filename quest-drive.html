@@ -382,9 +382,9 @@
     </div>
 
     <p class="help">
-      W / ↑ throttle · S / ↓ brake and reverse · A D / ← → steer · Space handbrake ·
-      R reset · gamepad supported. In VR: squeeze both grips on the wheel,
-      triggers are gas (right) and brake (left)
+      Desktop: W / ↑ throttle · S / ↓ brake and reverse · A D / ← → steer · Space handbrake ·
+      R reset · gamepad supported. VR: squeeze BOTH lower grip buttons with your
+      hands on the wheel to steer (the wheel glows green); right trigger gas, left trigger brake
     </p>
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -2340,6 +2340,7 @@
         wheel.rotation.x = -0.4;
         cockpit.add(wheel);
         cockpitParts.wheel = wheel;
+        cockpitParts.wheelMat = wheelMat;
 
         // Rear-view mirror.
         const mirrorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.096, 0.03), shell);
@@ -2556,8 +2557,6 @@
         rumbleAt: 0,
       };
       const scratchVector = new THREE.Vector3();
-      const gripQuat = new THREE.Quaternion();
-      const cockpitQuat = new THREE.Quaternion();
 
       function setupVrDriving() {
         vr.coach = createCoachCard();
@@ -2668,19 +2667,14 @@
           if (!side) continue;
           const handGhost = vr.ghosts[side];
           const ghost = frameState.ghost[side];
-          if (grip.userData.model) grip.userData.model.visible = false;
-          handGhost.visible = vr.seated;
+          // Controllers stay visible so you can see them.
+          if (grip.userData.model) grip.userData.model.visible = true;
+          // The virtual hand appears on the rim only while this hand holds the wheel.
+          handGhost.visible = vr.seated && Boolean(ghost);
           setGhostGrip(handGhost, frameState.grips[side] ?? 0);
           if (ghost) {
             handGhost.position.set(ghost.x, ghost.y, ghost.z);
             handGhost.rotation.set(WHEEL_TILT, 0, driveControls.wheel.hands[side].lastTheta);
-          } else {
-            grip.getWorldPosition(scratchVector);
-            cockpit.worldToLocal(scratchVector);
-            handGhost.position.copy(scratchVector);
-            grip.getWorldQuaternion(gripQuat);
-            cockpit.getWorldQuaternion(cockpitQuat);
-            handGhost.quaternion.copy(cockpitQuat).invert().multiply(gripQuat);
           }
         }
 
@@ -2860,6 +2854,11 @@
           cockpitParts.wheel.rotation.z = renderer.xr.isPresenting && vr.frame
             ? vr.frame.wheelAngle
             : car.steer * 2.9;
+        }
+        // Green glow on the wheel while both lower grips hold it (steering on).
+        if (cockpitParts.wheelMat) {
+          const steeringOn = Boolean(renderer.xr.isPresenting && vr.frame?.held?.left && vr.frame?.held?.right);
+          cockpitParts.wheelMat.emissive.setHex(steeringOn ? 0x1f9d55 : 0x000000);
         }
       }
 
