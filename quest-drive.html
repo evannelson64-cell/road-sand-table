@@ -203,6 +203,44 @@
         text-shadow: 0 1px 3px rgba(0, 0, 0, 0.95), 0 1px 12px rgba(0, 0, 0, 0.85);
       }
 
+      .place-picker {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        margin: 0 0 9px;
+        padding: 5px 10px;
+        border: 1px solid var(--line-strong);
+        border-radius: 999px;
+        background: var(--glass);
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+        backdrop-filter: blur(12px);
+      }
+
+      .place-picker .kicker {
+        font-size: 9px;
+        letter-spacing: 0.1em;
+        white-space: nowrap;
+      }
+
+      .place-picker select {
+        max-width: 260px;
+        border: 0;
+        background: transparent;
+        color: var(--ink);
+        font-family: var(--sans);
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .place-picker select:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+        border-radius: 6px;
+      }
+
+      .place-picker option { color: #10161c; }
+
       .meters {
         display: flex;
         align-items: center;
@@ -349,7 +387,7 @@
 
     <div id="loading" class="loading" role="status" aria-live="polite">
       <div class="loading-card">
-        <p class="kicker">Yorkville, Illinois · live data</p>
+        <p class="kicker" id="load-place">Yorkville, Illinois · live data</p>
         <h1>Satellite drive</h1>
         <p class="loading-step" id="load-step">Starting the engine…</p>
         <div class="loading-bar"><i id="load-bar"></i></div>
@@ -365,6 +403,15 @@
     <header class="topbar">
       <div class="brand">
         <a class="back" href="./?mode=map">← Road sand table</a>
+        <label class="place-picker">
+          <span class="kicker">Satellite drive map</span>
+          <select id="place-select" aria-label="Choose the satellite drive map">
+            <option value="default">Yorkville centre · original 600 m</option>
+            <option value="heartland">Heartland · sand-table extent</option>
+            <option value="tuma">274 Tuma Road · Yorkville</option>
+            <option value="healdsburg">Healdsburg Plaza · California</option>
+          </select>
+        </label>
         <h1 id="place-name">Yorkville, Illinois</h1>
         <p id="place-sub">Esri World Imagery · OpenStreetMap · <span id="mode-name">High-detail</span></p>
       </div>
@@ -431,6 +478,21 @@
         lon: numberParam('lon', -88.43),
       };
       const OSM_RADIUS = Math.min(1200, Math.max(200, numberParam('r', 600)));
+
+      // Map choices for the header dropdown. Switching is a plain page load, so
+      // it can never disturb the running car, the VR wheel or steering state.
+      const PLACE_ROUTES = {
+        default: './quest-drive.html',
+        heartland: './quest-drive.html?map=heartland&lat=41.655&lon=-88.43&r=1100&place=Heartland+%C2%B7+Yorkville',
+        tuma: './quest-drive.html?map=tuma&lat=41.6470846&lon=-88.4208936&r=700&place=274+Tuma+Road+%C2%B7+Yorkville&spawnLat=41.6470846&spawnLon=-88.4208936',
+        healdsburg: './quest-drive.html?map=healdsburg&lat=38.6106&lon=-122.86975&r=500&place=Healdsburg+Plaza',
+      };
+      const PLACE_LABEL = params.get('place');
+      const spawnLat = numberParam('spawnLat', NaN);
+      const spawnLon = numberParam('spawnLon', NaN);
+      const SPAWN_TARGET = Number.isFinite(spawnLat) && Number.isFinite(spawnLon)
+        ? { lat: spawnLat, lon: spawnLon }
+        : null;
 
       const QUALITY = {
         performance: {
@@ -568,6 +630,8 @@
         toast: document.querySelector('#toast'),
         placeName: document.querySelector('#place-name'),
         placeSub: document.querySelector('#place-sub'),
+        placeSelect: document.querySelector('#place-select'),
+        loadPlace: document.querySelector('#load-place'),
 
         setStep(text) {
           if (this.step) this.step.textContent = text;
@@ -599,6 +663,25 @@
           }, seconds * 1000);
         },
       };
+
+      // Reflect the chosen map in the header, and make the dropdown a plain
+      // navigation so it never interferes with driving or VR input.
+      if (PLACE_LABEL) {
+        if (ui.placeName) ui.placeName.textContent = PLACE_LABEL;
+        if (ui.loadPlace) ui.loadPlace.textContent = `${PLACE_LABEL} · live data`;
+      }
+      if (ui.placeSelect) {
+        const requested = params.get('map');
+        ui.placeSelect.value = Object.prototype.hasOwnProperty.call(PLACE_ROUTES, requested)
+          ? requested
+          : 'default';
+        ui.placeSelect.addEventListener('change', () => {
+          const route = PLACE_ROUTES[ui.placeSelect.value];
+          if (route) {
+            window.location.href = route;
+          }
+        });
+      }
 
       // ======================================================================
       // Async helpers
@@ -1150,7 +1233,40 @@
       }
 
       /** A sensible starting point: the road node closest to the extract centre. */
-      function findSpawn(network) {
+      function findSpawn(network, target = null) {
+        if (target) {
+          const point = project(target.lat, target.lon);
+          let nearest = null;
+          for (const road of network.roads) {
+            if (road.kind === 'service' || road.kind === 'living_street') continue;
+            for (let index = 0; index < road.points.length - 1; index += 1) {
+              const a = road.points[index];
+              const b = road.points[index + 1];
+              const dx = b.x - a.x;
+              const dz = b.z - a.z;
+              const lengthSq = dx * dx + dz * dz || 1;
+              const t = clamp(
+                ((point.x - a.x) * dx + (point.z - a.z) * dz) / lengthSq,
+                0,
+                1,
+              );
+              const px = a.x + dx * t;
+              const pz = a.z + dz * t;
+              const distance = Math.hypot(point.x - px, point.z - pz);
+              if (nearest && distance >= nearest.distance) continue;
+              const length = Math.hypot(dx, dz) || 1;
+              nearest = {
+                distance,
+                x: px,
+                z: pz,
+                yaw: Math.atan2(-dx / length, -dz / length),
+              };
+            }
+          }
+          if (nearest) {
+            return nearest;
+          }
+        }
         let best = null;
         for (const road of network.roads) {
           if (road.kind === 'service' || road.kind === 'living_street') continue;
@@ -3173,7 +3289,7 @@
         if (first) ui.setProgress(0.24);
 
         const network = buildNetwork(json);
-        spawnPoint ??= findSpawn(network);
+        spawnPoint ??= findSpawn(network, SPAWN_TARGET);
         if (first) {
           ui.setStep(`Building ${network.roads.length.toLocaleString()} streets and ${network.buildings.length.toLocaleString()} buildings…`);
         }

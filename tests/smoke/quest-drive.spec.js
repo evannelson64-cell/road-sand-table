@@ -62,11 +62,21 @@ test('satellite drive and the map link to each other', async ({ page }) => {
   await page.goto('/');
   const forward = page.locator('a.brand-link');
   await expect(forward).toBeVisible();
-  await expect(forward).toHaveAttribute('href', './quest-drive.html');
+  await expect(forward).toHaveAttribute('href', /^\.\/quest-drive\.html(\?|$)/);
 
   await page.goto('/quest-drive.html');
   const back = page.locator('a.back');
   await expect(back).toBeVisible();
   await expect(back).toHaveAttribute('href', './?mode=map');
   await expect(back).toContainText('Road sand table');
+});
+
+test('satellite drive offers the Heartland map dropdown', async ({ page }) => {
+  await page.goto('/quest-drive.html');
+  const picker = page.locator('#place-select');
+  await expect(picker).toBeVisible();
+  await expect(picker).toHaveValue('default');
+  await expect(picker.locator('option')).toHaveCount(4);
+  await expect(picker.locator('option[value="tuma"]')).toContainText('274 Tuma Road');
+  await expect(picker.locator('option[value="heartland"]')).toContainText('Heartland');
 });
