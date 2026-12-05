@@ -2321,6 +2321,21 @@
           spoke.rotation.z = angle;
           wheel.add(spoke);
         }
+        // Features that make the rotation readable: a red 12 o'clock marker,
+        // gold grip marks at 3 and 9 o'clock, and a gold hub badge.
+        const markMat = new THREE.MeshLambertMaterial({ color: '#e0463c' });
+        const gripMat = new THREE.MeshLambertMaterial({ color: '#d9a92b' });
+        const topMark = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, 0.02), markMat);
+        topMark.position.set(0, 0.168, 0);
+        wheel.add(topMark);
+        for (const side of [-1, 1]) {
+          const gripMark = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.05, 0.02), gripMat);
+          gripMark.position.set(side * 0.168, 0, 0);
+          wheel.add(gripMark);
+        }
+        const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.054, 10), gripMat);
+        badge.rotation.x = Math.PI / 2;
+        wheel.add(badge);
         wheel.position.set(-0.34, 0.88, -0.66);
         wheel.rotation.x = -0.4;
         cockpit.add(wheel);
