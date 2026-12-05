@@ -2747,10 +2747,11 @@
         }
 
         if (!input.reverse && input.brake > 0) {
-          if (car.speed > 0.4) {
+          // Brake against the direction of travel; never push the car the other way.
+          if (car.speed > 0.05) {
             acceleration -= CAR.brake * input.brake;
-          } else {
-            acceleration -= CAR.reverse * input.brake;
+          } else if (car.speed < -0.05) {
+            acceleration += CAR.brake * input.brake;
           }
         }
 

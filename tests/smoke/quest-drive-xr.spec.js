@@ -96,10 +96,14 @@ test('hands on the wheel steer, grips are gas and brake', async ({ page, xr }) =
   await xr.hold('left', 'squeeze', { value: 1 });
   await frames(xr, 12);
   current = await drive(page);
+  console.log('brake start', JSON.stringify({ speed: current.speed, brake: current.brake, throttle: current.throttle }));
   expect(current.brake).toBeGreaterThan(0.8);
   expect(current.throttle).toBe(0);
-  await frames(xr, 50);
-  current = await drive(page);
+  for (let i = 0; i < 5; i += 1) {
+    await frames(xr, 10);
+    current = await drive(page);
+    console.log('brake', (i + 1) * 10, JSON.stringify({ speed: current.speed, brake: current.brake }));
+  }
   expect(Math.abs(current.speed)).toBeLessThan(0.5);
 
   expect(errors, 'no uncaught page errors').toHaveLength(0);
