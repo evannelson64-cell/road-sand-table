@@ -686,7 +686,10 @@
           canvas.width = cols * 256;
           canvas.height = rows * 256;
           const context = canvas.getContext('2d', { willReadFrequently: true });
-          context.fillStyle = '#808080';
+          // Missing tiles must read as sea level. Terrarium height is
+          // R*256 + G + B/256 - 32768, so rgb(128,0,0) is 0 m. Grey (#808080)
+          // would read as +128 m and create invisible cliffs.
+          context.fillStyle = 'rgb(128, 0, 0)';
           context.fillRect(0, 0, canvas.width, canvas.height);
 
           const jobs = [];
@@ -1255,11 +1258,19 @@
 
         /** Push a circle out of the nearest building boxes. Returns a correction. */
         resolve(x, z, radius) {
-          const key = `${Math.floor(x / this.cell)}:${Math.floor(z / this.cell)}`;
-          const bucket = this.cells.get(key);
-          if (!bucket) return null;
+          // A box near a cell border can overlap the car from the neighbouring
+          // cell, so gather candidates from the 3x3 block around the car.
+          const cx = Math.floor(x / this.cell);
+          const cz = Math.floor(z / this.cell);
+          const ids = new Set();
+          for (let i = -1; i <= 1; i += 1) {
+            for (let j = -1; j <= 1; j += 1) {
+              const bucket = this.cells.get(`${cx + i}:${cz + j}`);
+              if (bucket) for (const id of bucket) ids.add(id);
+            }
+          }
           let correction = null;
-          for (const id of bucket) {
+          for (const id of ids) {
             const box = this.boxes[id];
             const nearestX = clamp(x, box.minX, box.maxX);
             const nearestZ = clamp(z, box.minZ, box.maxZ);
@@ -2485,6 +2496,7 @@
       let segmentIndex = null;
       let boxIndex = null;
       let elevationField = new ElevationField();
+      let terrainActive = false; // true while the current mode draws terrain
       let quality = QUALITY.high;
       let worldReady = false;
 
@@ -2813,11 +2825,18 @@
         car.z += forwardZ * car.speed * dt;
 
         if (boxIndex) {
-          const correction = boxIndex.resolve(car.x, car.z, CAR.radius);
-          if (correction) {
+          // Several passes, so a car pushed out of one wall is not left
+          // overlapping the next one (a corner would otherwise wedge it).
+          const impact = Math.abs(car.speed);
+          let hit = false;
+          for (let pass = 0; pass < 3; pass += 1) {
+            const correction = boxIndex.resolve(car.x, car.z, CAR.radius);
+            if (!correction) break;
+            hit = true;
             car.x += correction.x;
             car.z += correction.z;
-            const impact = Math.abs(car.speed);
+          }
+          if (hit) {
             car.speed *= 0.4;
             if (impact > 2 && renderer.xr.isPresenting) {
               pulse(sourceFor('left'), 0.9, 140);
@@ -2826,7 +2845,9 @@
           }
         }
 
-        car.y = elevationField.ready ? elevationField.height(car.x, car.z) : 0;
+        // Height only follows terrain when the current mode draws terrain,
+        // so the car stays on the road when Performance mode is flat.
+        car.y = terrainActive && elevationField.ready ? elevationField.height(car.x, car.z) : 0;
         car.wheel += (car.speed * dt) / 0.33;
       }
 
@@ -3208,6 +3229,7 @@
         const heightAt = mode.terrain && elevationField.ready
           ? (x, z) => elevationField.height(x, z)
           : null;
+        terrainActive = Boolean(heightAt);
 
         ui.setStep('Merging geometry into single draw calls…');
         const built = buildStatic({ network, mode, nearAtlas, farAtlas, heightAt });
