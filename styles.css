@@ -144,6 +144,17 @@ button {
 }
 
 /* Cross-link to the standalone satellite simulator. */
+.brand-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.brand-links .brand-link {
+  margin-top: 0;
+}
+
 .brand-link {
   display: inline-flex;
   align-items: center;
@@ -164,10 +175,21 @@ button {
   transition: background 120ms ease, border-color 120ms ease, transform 120ms ease;
 }
 
+.brand-link.is-vr {
+  border-color: rgba(50, 99, 76, 0.42);
+  background: rgba(50, 99, 76, 0.1);
+  color: var(--forest);
+}
+
 .brand-link:hover {
   border-color: rgba(63, 92, 87, 0.5);
   background: rgba(255, 255, 255, 0.94);
   transform: translateY(-1px);
+}
+
+.brand-link.is-vr:hover {
+  border-color: rgba(50, 99, 76, 0.66);
+  background: rgba(50, 99, 76, 0.16);
 }
 
 .brand-link span {
